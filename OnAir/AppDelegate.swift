@@ -13,8 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let monitor = DeviceStateMonitor()
     private let publisher = MQTTPublisher()
+    private let httpPublisher = HTTPPublisher()
     private let settingsModel = SettingsModel(AppSettings())
     private var lastConnectedMQTT: MQTTSettings?
+    private var lastConfiguredHTTP: HTTPSettings?
     /// App event ("start") to publish once the MQTT connection opens.
     private var pendingAppEvent: String?
 
@@ -40,9 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if old.camera != new.camera, self.settings.cameraTrigger {
                 self.publisher.publish(camera: new.camera)
+                self.httpPublisher.publish(camera: new.camera)
             }
             if old.microphone != new.microphone, self.settings.micTrigger {
                 self.publisher.publish(mic: new.microphone)
+                self.httpPublisher.publish(mic: new.microphone)
             }
             self.updateStatusIcon()
             log.notice("camera=\(new.camera, privacy: .public) mic=\(new.microphone, privacy: .public)")
@@ -62,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.updateStatusIcon()
         }
 
+        httpPublisher.onReachabilityChange = { [weak self] in self?.updateStatusIcon() }
+
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(systemDidWake),
             name: NSWorkspace.didWakeNotification, object: nil
@@ -71,11 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.start()
         pendingAppEvent = "start"
         connectMQTT()
+        configureHTTP(appEvent: "start")
         updateStatusIcon()
     }
 
     @objc private func systemDidWake() {
-        guard settings.mqtt.isConfigured else { return }
+        httpPublisher.publish(app: "start")
+        guard settings.mqtt.isActive else { return }
         if publisher.isConnected {
             publisher.publish(app: "start")
         } else {
@@ -90,8 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.menu = menu
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
-        } else if settings.mqtt.isConfigured && !publisher.isConnected {
-            connectMQTT()
+        } else if allChannelsUnreachable {
+            if mqttUnreachable { connectMQTT() }
+            httpPublisher.flush()
             updateStatusIcon()
         } else {
             toggleEnabled()
@@ -101,9 +110,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func toggleEnabled() {
         if monitor.isEnabled {
             publisher.publish(app: "off")
+            httpPublisher.publish(app: "off")
             monitor.stop()
         } else {
             publisher.publish(app: "on")
+            httpPublisher.publish(app: "on")
             monitor.start()
         }
         updateStatusIcon()
@@ -112,12 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - MQTT
 
     private func connectMQTT() {
-        guard settings.mqtt.isConfigured else {
-            log.notice("MQTT not configured — skipping connect")
+        lastConnectedMQTT = settings.mqtt
+        guard settings.mqtt.isActive else {
+            log.notice("MQTT disabled or not configured — skipping connect")
             return
         }
         publisher.connect(settings.mqtt)
-        lastConnectedMQTT = settings.mqtt
     }
 
     private func reconnectMQTT() {
@@ -125,6 +136,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         publisher.disconnect()
         connectMQTT()
         updateStatusIcon()
+    }
+
+    // MARK: - HTTP
+
+    /// Applies the HTTP settings if they changed, then sends the current state.
+    private func configureHTTP(appEvent: String? = nil) {
+        guard settings.http != lastConfiguredHTTP else { return }
+        lastConfiguredHTTP = settings.http
+        httpPublisher.configure(settings.http)
+        if let appEvent { httpPublisher.publish(app: appEvent) }
+        if settings.cameraTrigger { httpPublisher.publish(camera: monitor.state.camera) }
+        if settings.micTrigger { httpPublisher.publish(mic: monitor.state.microphone) }
+    }
+
+    // MARK: - Reachability
+
+    private var mqttUnreachable: Bool { settings.mqtt.isActive && !publisher.isConnected }
+    private var httpUnreachable: Bool { settings.http.isActive && !httpPublisher.isReachable }
+
+    /// True when at least one channel is active and none of the active ones works.
+    private var allChannelsUnreachable: Bool {
+        (mqttUnreachable || httpUnreachable)
+            && (mqttUnreachable || !settings.mqtt.isActive)
+            && (httpUnreachable || !settings.http.isActive)
     }
 
     // MARK: - Settings
@@ -135,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.setPollInterval(settings.pollInterval)
         applyLaunchAtLogin(settings.launchAtLogin)
         reconnectMQTT()
+        configureHTTP()
         updateStatusIcon()
     }
 
@@ -160,15 +196,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let micActive = settings.micTrigger && monitor.state.microphone
 
         let symbol: String
-        let tooltip: String
+        var tooltip: String
         var tint: NSColor?
 
         if !monitor.isEnabled {
             symbol = "dot.radiowaves.left.and.right"
             tooltip = "OnAir — paused"
-        } else if settings.mqtt.isConfigured && !publisher.isConnected {
+        } else if allChannelsUnreachable {
             symbol = "antenna.radiowaves.left.and.right.slash"
-            tooltip = "OnAir — MQTT unreachable"
+            tooltip = "OnAir"
         } else if cameraActive {
             symbol = "video.fill"
             tooltip = micActive ? "OnAir — camera + mic active" : "OnAir — camera active"
@@ -180,6 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             symbol = "dot.radiowaves.left.and.right"
             tooltip = "OnAir — idle"
+        }
+        if monitor.isEnabled {
+            if mqttUnreachable { tooltip += " — MQTT unreachable" }
+            if httpUnreachable { tooltip += " — HTTP unreachable" }
         }
 
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
@@ -196,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = existing
         } else {
             window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                contentRect: NSRect(x: 0, y: 0, width: 420, height: 780),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false

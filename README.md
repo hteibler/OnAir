@@ -1,18 +1,20 @@
 # OnAir
 
-Version 1.3 · a native macOS menu bar app that watches whether the camera or
-microphone is active and publishes a message via MQTT whenever that state changes.
+Version 2.0 · a native macOS menu bar app that watches whether the camera or
+microphone is active and publishes a message via MQTT and/or HTTP whenever that state changes.
 
 ## Features
 
 - Lives in the menu bar (`NSStatusItem`), no Dock icon
 - Detects camera / microphone activity by polling (interval configurable, default 3 s)
 - Publishes camera, mic and app-lifecycle events to one MQTT topic, QoS 0, retained
-- Icon states: idle · camera active · mic active · paused · MQTT unreachable
+- Optionally sends the same events as HTTP(S) POST calls, together with MQTT or alone
+- Icon states: idle · camera active · mic active · paused · unreachable
+  (only when every enabled channel is down; the tooltip names each failing one)
 - Left click toggles monitoring on/off; right click opens the menu
 - Auto-reconnects to the broker (network monitor + exponential retry)
-- Configuration window: MQTT URL / user / password / topic, camera & mic trigger
-  toggles, polling interval, launch-at-login
+- Configuration window: MQTT URL / user / password / topic, HTTP protocol / URL /
+  token, camera & mic trigger toggles, polling interval, launch-at-login
 
 ## MQTT payload
 
@@ -27,6 +29,24 @@ All messages go to the configured topic (e.g. `/macbook/onair`), QoS 0, retained
 - `camera` / `mic` — on each state change (only for enabled triggers)
 - `app`: `"start"` on launch and on wake from sleep; `"on"` / `"off"` on the
   menu-bar toggle
+
+## HTTP calls
+
+Every event is sent as a `POST` with a JSON body to the one configured URL
+(`HOST[:port]/path`, http or https). The token is part of the body and is left
+out when empty:
+
+```json
+{"camera": "on", "timestamp": 1724762400, "token": "<token>"}
+```
+
+- `camera`, `mic` and `app` events are the same as for MQTT
+- Any 2xx status counts as delivered; redirects are not followed
+- After a failure the newest unsent `camera` / `mic` / `app` event is retried
+  every 10 s
+- With `http`, the token is sent unencrypted
+- **Ignore certificate warnings** accepts any certificate (e.g. self-signed) from
+  the configured host
 
 ## Requirements
 
@@ -52,16 +72,17 @@ swift Tools/make-icon.swift OnAir/Assets.xcassets/AppIcon.appiconset
 
 ## Configuration
 
-Open **Configure…** from the menu bar. Settings: MQTT URL / user / password /
-topic, camera & mic trigger toggles, polling interval, and launch-at-login.
+Open **Configure…** from the menu bar. Settings: MQTT on/off / URL / user /
+password / topic, HTTP on/off / protocol / URL / token / ignore certificate
+warnings, camera & mic trigger toggles, polling interval, and launch-at-login.
 Every edit is saved immediately; closing the window applies the side effects
-(poll interval, launch-at-login, and an MQTT reconnect if the broker settings
+(poll interval, launch-at-login, and an MQTT / HTTP reconnect if those settings
 changed).
 
-MQTT URL / username / topic and the trigger/poll settings persist in
+MQTT URL / username / topic, the HTTP settings and the trigger/poll settings persist in
 `UserDefaults` (`at.teibler.OnAir`); launch-at-login uses `SMAppService`.
 
-The password is stored in the data-protection Keychain. Ad-hoc-signed dev
+The MQTT password and HTTP token are stored in the data-protection Keychain. Ad-hoc-signed dev
 builds can't write that Keychain, so they fall back to a plaintext
 `UserDefaults` value; a Developer ID / notarized build uses the Keychain
 properly.
@@ -88,9 +109,9 @@ Then archive, notarize and staple:
 Scripts/notarize.sh
 ```
 
-The MQTT password uses the data-protection Keychain, which needs a
-`keychain-access-groups` entitlement to write; without it (current build) the
-password persists via a plaintext `UserDefaults` fallback even in the notarized
+The MQTT password and HTTP token use the data-protection Keychain, which needs a
+`keychain-access-groups` entitlement to write; without it (current build) they
+persist via a plaintext `UserDefaults` fallback even in the notarized
 app.
 
 ## License

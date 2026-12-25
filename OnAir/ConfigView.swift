@@ -8,10 +8,25 @@ struct ConfigView: View {
         VStack(spacing: 0) {
             Form {
                 Section("MQTT") {
+                    Toggle("Enabled", isOn: $model.settings.mqtt.isEnabled)
                     TextField("URL", text: $model.settings.mqtt.url, prompt: Text("mqtt://broker.example:1883"))
                     TextField("User", text: $model.settings.mqtt.username)
                     SecureField("Password", text: $model.settings.mqtt.password)
                     TextField("Topic", text: $model.settings.mqtt.topic, prompt: Text("/macbook/onair"))
+                }
+                Section("HTTP") {
+                    Toggle("Enabled", isOn: $model.settings.http.isEnabled)
+                    Picker("Protocol", selection: $model.settings.http.useTLS) {
+                        Text("http").tag(false)
+                        Text("https").tag(true)
+                    }
+                    TextField("URL", text: $model.settings.http.address, prompt: Text("host.example:8080/path"))
+                        .onChange(of: model.settings.http.address) {
+                            model.settings.http.extractScheme()
+                        }
+                    SecureField("Token", text: $model.settings.http.token)
+                    Toggle("Ignore certificate warnings", isOn: $model.settings.http.ignoreCertificate)
+                        .disabled(!model.settings.http.useTLS)
                 }
                 Section("Triggers") {
                     Toggle("Camera", isOn: $model.settings.cameraTrigger)
@@ -50,10 +65,10 @@ struct ConfigView: View {
             }
             .padding(16)
         }
-        .frame(width: 420, height: 640)
+        .frame(width: 420, height: 780)
         .onChange(of: model.settings) { _, new in
             // Persist on every edit; AppDelegate applies side effects (poll
-            // interval, launch-at-login, MQTT reconnect) when the window closes.
+            // interval, launch-at-login, MQTT / HTTP reconnect) when the window closes.
             SettingsStore.save(new)
         }
     }
