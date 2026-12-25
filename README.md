@@ -1,6 +1,6 @@
 # OnAir
 
-Version 2.0 · a native macOS menu bar app that watches whether the camera or
+Version 2.1 · a native macOS menu bar app that watches whether the camera or
 microphone is active and publishes a message via MQTT and/or HTTP whenever that state changes.
 
 ## Features
@@ -11,7 +11,9 @@ microphone is active and publishes a message via MQTT and/or HTTP whenever that 
 - Optionally sends the same events as HTTP(S) POST calls, together with MQTT or alone
 - Icon states: idle · camera active · mic active · paused · unreachable
   (only when every enabled channel is down; the tooltip names each failing one)
-- Left click toggles monitoring on/off; right click opens the menu
+- Clicking the icon opens the menu; its first item, **Enabled** / **Disabled**,
+  shows the current state and toggles monitoring
+- Opening the menu retries the connection right away when nothing is reachable
 - Auto-reconnects to the broker (network monitor + exponential retry)
 - Configuration window: MQTT URL / user / password / topic, HTTP protocol / URL /
   token, camera & mic trigger toggles, polling interval, launch-at-login
@@ -28,7 +30,7 @@ All messages go to the configured topic (e.g. `/macbook/onair`), QoS 0, retained
 
 - `camera` / `mic` — on each state change (only for enabled triggers)
 - `app`: `"start"` on launch and on wake from sleep; `"on"` / `"off"` on the
-  menu-bar toggle
+  Enabled / Disabled menu item
 
 ## HTTP calls
 

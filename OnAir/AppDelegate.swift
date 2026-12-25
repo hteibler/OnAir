@@ -8,7 +8,7 @@ private let log = Logger(subsystem: "at.teibler.OnAir", category: "monitor")
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private var menu: NSMenu!
+    private var enabledItem: NSMenuItem!
     private var configWindow: NSWindow?
 
     private let monitor = DeviceStateMonitor()
@@ -28,15 +28,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.settings = SettingsStore.load()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.action = #selector(statusItemClicked)
-        statusItem.button?.target = self
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        menu = NSMenu()
+        let menu = NSMenu()
+        menu.delegate = self
+        enabledItem = menu.addItem(withTitle: "", action: #selector(toggleEnabled), keyEquivalent: "")
+        enabledItem.target = self
+        menu.addItem(.separator())
         let configItem = menu.addItem(withTitle: "Configure…", action: #selector(openConfig), keyEquivalent: ",")
         configItem.target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit OnAir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
 
         monitor.onChange = { [weak self] old, new in
             guard let self else { return }
@@ -93,21 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Status item
 
-    @objc private func statusItemClicked() {
-        if NSApp.currentEvent?.type == .rightMouseUp {
-            statusItem.menu = menu
-            statusItem.button?.performClick(nil)
-            statusItem.menu = nil
-        } else if allChannelsUnreachable {
-            if mqttUnreachable { connectMQTT() }
-            httpPublisher.flush()
-            updateStatusIcon()
-        } else {
-            toggleEnabled()
-        }
-    }
-
-    private func toggleEnabled() {
+    @objc private func toggleEnabled() {
         if monitor.isEnabled {
             publisher.publish(app: "off")
             httpPublisher.publish(app: "off")
@@ -226,6 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.appearsDisabled = !monitor.isEnabled
         button.contentTintColor = tint
         button.toolTip = tooltip
+
+        enabledItem.title = monitor.isEnabled ? "Enabled" : "Disabled"
+        enabledItem.state = monitor.isEnabled ? .on : .off
     }
 
     // MARK: - Config window
@@ -256,6 +247,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    /// Opening the menu retries right away when nothing is reachable.
+    func menuWillOpen(_ menu: NSMenu) {
+        guard allChannelsUnreachable else { return }
+        if mqttUnreachable { connectMQTT() }
+        httpPublisher.flush()
+        updateStatusIcon()
     }
 }
 
